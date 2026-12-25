@@ -117,7 +117,7 @@ fn iter_str_and_parse(raw_str:&String) ->Vec<String>{
 
         if slice_type.is_none()||slice_type.unwrap()==CharType::SPACE {
             if idx+1==raw_str.len(){
-                token_vec.push(std::mem::take(&mut token));
+                token_vec.push(std::mem::take(&mut token));//这里std::mem::take做的事情是把原本token的String给拿走然后换成默认空值
             }
             idx += 1;
             continue
@@ -185,7 +185,7 @@ impl CaculateTree{
             println!("{}.{}",token_vec[0].parse::<i32>().unwrap(),token_vec[2].parse::<i32>().unwrap());
             tree.node2=Box::new(Some(CaculateTree::new(Some(token_vec[2].parse::<i32>().unwrap()),None)));
         }
-        if let Some(TokenType::Type(t))=check_token(&token_vec[2]){
+        if let Some(TokenType::Type(t))=check_token(&token_vec[1]){
             let t=check_token(&token_vec[1].clone()).expect("Expect check_token not to return None");
             if let TokenType::Type(oper)=t{
                 tree.operator=Some(oper);
@@ -217,6 +217,53 @@ fn calculate(int1:i32,int2:i32,oper:Operator)->i32{
         Operator::MULTIPLY=>int1*int2,
         Operator::REDUCE=>int1-int2,
         Operator::DIVIDE=>int1/int2,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eval(expr: &str) -> Option<i32> {
+        let line = expr.trim().to_string();
+        let parsed_input = iter_str_and_parse(&line);
+        let tree = CaculateTree::deserialization(parsed_input);
+        resoleve_tree(tree)
+    }
+
+    #[test]
+    fn test_multiply() {
+        assert_eq!(eval("5 *3"), Some(15));
+        assert_eq!(eval("5*3"), Some(15));
+        assert_eq!(eval("5 * 3"), Some(15));
+        assert_eq!(eval("12 * 10"), Some(120));
+    }
+
+    #[test]
+    fn test_add() {
+        assert_eq!(eval("1 + 2"), Some(3));
+        assert_eq!(eval("10+25"), Some(35));
+        assert_eq!(eval("0 +7"), Some(7));
+    }
+
+    #[test]
+    fn test_subtract() {
+        assert_eq!(eval("9 - 4"), Some(5));
+        assert_eq!(eval("5-12"), Some(-7));
+        assert_eq!(eval("10 -10"), Some(0));
+    }
+
+    #[test]
+    fn test_divide() {
+        assert_eq!(eval("8 / 2"), Some(4));
+        assert_eq!(eval("9/2"), Some(4));
+        assert_eq!(eval("100 /5"), Some(20));
+    }
+
+    #[test]
+    fn test_extra_spaces() {
+        assert_eq!(eval("  5   *  3  "), Some(15));
+        assert_eq!(eval(" 20  +   4 "), Some(24));
     }
 }
 
