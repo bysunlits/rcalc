@@ -21,18 +21,13 @@ pub enum Operator {
     Div,
 }
 
-struct CalculateTree {
-    node1: Option<Box<CalculateTree>>,
-    node2: Option<Box<CalculateTree>>,
-    operator: Operator,
-    int: Option<i32>,
-}
-
-struct CalculateTreeBuilder{
-    node1: Option<Box<CalculateTreeBuilder>>,
-    node2: Option<Box<CalculateTreeBuilder>>,
-    operator: Option<Operator>,
-    int: Option<i32>,
+enum CalculateTree {
+    Num(i32),
+    Operation {
+        op: Operator,
+        left_node: Box<CalculateTree>,
+        right_node: Box<CalculateTree>,
+    },
 }
 
 fn main() {
@@ -43,9 +38,8 @@ fn main() {
             Err(_) => panic!("Error input"),
         };
         let parsed_input = iter_str_and_parse(&line);
-        let tree = CalculateTree::deserialization(parsed_input);
-        if let Some(ans) = resolve_tree(tree.ok()) {
-            println!("{ans}");
+        if let Ok(tree) = CalculateTree::deserialization(parsed_input) {
+            println!("{}", resolve_tree(tree));
         }
     }
 }
@@ -110,86 +104,32 @@ fn iter_str_and_parse(raw_str: &str) -> Vec<String> {
     raw_str.split_whitespace().map(String::from).collect()
 }
 
-impl CalculateTreeBuilder {
-    fn new(int: Option<i32>)-> CalculateTreeBuilder{
-        CalculateTreeBuilder {
-            node1: None,
-            node2: None,
-            int,
-            operator: None,
-        }
-    }
-    fn new_oper(int: Option<i32>, operator: Operator)-> CalculateTreeBuilder{
-        CalculateTreeBuilder {
-            node1: None,
-            node2: None,
-            int,
-            operator: Some(operator),
-        }
-    }
-    pub fn build(self) -> Result<CalculateTree,&'static str> {
-        Ok(CalculateTree {
-            node1: {
-            if let Some(node)=self.node1{
-                Some(Box::new(node.build()?))
-            }else {
-                None
-            }
-        },
-            node2: {
-            if let Some(node)=self.node2{
-                Some(Box::new(node.build()?))
-            }else {
-                None
-            }
-        },
-            int: self.int,
-            operator: self.operator.ok_or("缺少 Operator，无法构造合法的 CalculateTree")?,
-        })
-    }
-}
-
 impl CalculateTree {
-    fn deserialization(token_vec: Vec<String>) ->Result<CalculateTree, &'static str> {
-        let mut tree = CalculateTreeBuilder::new(None);
-        if check_token(&token_vec[0]) == Some(TokenType::Number)
+    fn deserialization(token_vec: Vec<String>) -> Result<CalculateTree, &'static str> {
+        if let Some(TokenType::Type(oper)) = check_token(&token_vec[1])
+            && check_token(&token_vec[0]) == Some(TokenType::Number)
             && check_token(&token_vec[2]) == Some(TokenType::Number)
         {
-            tree.node1 = Some(Box::new(CalculateTreeBuilder::new(
-                Some(token_vec[0].parse::<i32>().unwrap())
-            )));
-            tree.node2 = Some(Box::new(CalculateTreeBuilder::new(
-                Some(token_vec[2].parse::<i32>().unwrap())
-            )));
-        };
-        if let Some(TokenType::Type(oper)) = check_token(&token_vec[1]) {
-            tree.operator = Some(oper);
-        };
-        tree.build()
+            let left = Box::new(CalculateTree::Num(token_vec[0].parse::<i32>().unwrap()));
+            let right = Box::new(CalculateTree::Num(token_vec[2].parse::<i32>().unwrap()));
+            return Ok(Self::Operation {
+                op: oper,
+                left_node: left,
+                right_node: right,
+            });
+        }
+        Err("Failed")
     }
 }
 
-fn resolve_tree(tree: Option<CalculateTree>) -> Option<i32> {
+fn resolve_tree(tree: CalculateTree) -> i32 {
     match tree {
-        Some(tr) => match (tr.node1, tr.node2) {
-            (None, None) => tr.int,
-            (None, Some(sub_tr)) => Some(calculate(
-                tr.int.unwrap(),
-                resolve_tree(Some(*sub_tr))?,
-                tr.operator,
-            )),
-            (Some(sub_tr), None) => Some(calculate(
-                resolve_tree(Some(*sub_tr))?,
-                tr.int.unwrap(),
-                tr.operator,
-            )),
-            (Some(sub_tr1), Some(sub_tr2)) => Some(calculate(
-                resolve_tree(Some(*sub_tr1))?,
-                resolve_tree(Some(*sub_tr2))?,
-                tr.operator,
-            )),
-        },
-        None => None,
+        CalculateTree::Num(number) => number,
+        CalculateTree::Operation {
+            op,
+            left_node,
+            right_node,
+        } => calculate(resolve_tree(*left_node), resolve_tree(*right_node), op),
     }
 }
 
@@ -210,7 +150,7 @@ mod tests {
         let line = expr.trim();
         let parsed_input = iter_str_and_parse(line);
         let tree = CalculateTree::deserialization(parsed_input);
-        resolve_tree(tree.ok())
+        tree.ok().map(resolve_tree)
     }
 
     // --- 基础四则运算 ---
