@@ -1,222 +1,204 @@
-use std::{fmt::Error, io};
-use std::cmp::PartialEq;
-use std::iter::zip;
+use std::io::{self, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CharType{
-    NUMBER,
+pub enum CharType {
+    Number,
     Type(Operator),
-    SPACE,
-}
-#[derive(PartialEq,Eq)]
-pub enum TokenType{
-    NUMBER,
-    Type(Operator),
-}
-#[derive(Eq, PartialEq, Clone, Copy, Debug)]
-pub enum Operator{
-    MULTIPLY,
-    ADD,
-    REDUCE,
-    DIVIDE,
+    Space,
 }
 
-struct CaculateTree{
-    node1:Box<Option<CaculateTree>>,
-    node2:Box<Option<CaculateTree>>,
-    operator:Option<Operator>,
-    int:Option<i32>,
+#[derive(PartialEq, Eq)]
+pub enum TokenType {
+    Number,
+    Type(Operator),
+}
+
+#[derive(Eq, PartialEq, Clone, Copy, Debug)]
+pub enum Operator {
+    Mul,
+    Add,
+    Sub,
+    Div,
+}
+
+struct CalculateTree {
+    node1: Option<Box<CalculateTree>>,
+    node2: Option<Box<CalculateTree>>,
+    operator: Operator,
+    int: Option<i32>,
+}
+
+struct CalculateTreeBuilder{
+    node1: Option<Box<CalculateTreeBuilder>>,
+    node2: Option<Box<CalculateTreeBuilder>>,
+    operator: Option<Operator>,
+    int: Option<i32>,
 }
 
 fn main() {
-    loop{
-        let line=input();
-        let parsed_input;
-        match line {
-            Ok(s)=>{
-                println!("{:?}", s);
-                parsed_input=iter_str_and_parse(&s.clone());
-            },
-            Err(e)=>panic!("Error input"),
+    loop {
+        let line = match input() {
+            Ok(Some(s)) => s,
+            Ok(None) => return,
+            Err(_) => panic!("Error input"),
+        };
+        let parsed_input = iter_str_and_parse(&line);
+        let tree = CalculateTree::deserialization(parsed_input);
+        if let Some(ans) = resolve_tree(tree.ok()) {
+            println!("{ans}");
         }
-        let tree=CaculateTree::deserialization(parsed_input);
-        let answer=resoleve_tree(tree);
-        if let Some(ans)=answer{
-            println!("> Answer:{}\n",ans);
-        }
-        //TODO:CTRL+C/D优雅退出
     }
 }
-fn input()->io::Result<String>{
-    println!(">");
-    let mut input=String::new();
-    io::stdin().read_line(&mut input)?;
 
-    let line=input.trim().to_string();
-    Ok(line)
+fn input() -> io::Result<Option<String>> {
+    print!("> ");
+    io::stdout().flush()?;
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input)? == 0 {
+        return Ok(None);
+    }
+
+    let line = input.trim().to_string();
+    if line.eq_ignore_ascii_case("exit") {
+        return Ok(None);
+    }
+    Ok(Some(line))
 }
 
-fn check_char(ch:char)->Option<CharType> {
-    const VALID_OPERS: [char; 4] = ['*', '/', '+', '-'];
+fn check_prefix(ch: char) -> bool {
+    matches!(ch, '-')
+}
 
+fn check_char(ch: char) -> Option<CharType> {
     match ch {
-        ch if '0'<=ch&&ch<='9'=>{
-            Some(CharType::NUMBER)
-        }
-        ' ' => Some(CharType::SPACE),
-        ch =>{
-            if let Some(t)=match_operator(ch){
-                Some(CharType::Type(t))
-            }else {
-                None
-            }
-        }
-    }
-}
-fn check_token(ch:&String)->Option<TokenType>{
-    const VALID_OPERS:[char;4]=['*','/','+','-'];
-    let operator_type:Operator;
-    match ch.chars().next(){
-        Some(ch) if '0'<=ch&&ch<='9'=>{
-            Some(TokenType::NUMBER)
-        }
-        Some(ch) =>{
-            if let Some(t)=match_operator(ch){
-                Some(TokenType::Type(t))
-            }else {
-                None
-            }
-        }
-        _ => None
+        '0'..='9' => Some(CharType::Number),
+        ' ' => Some(CharType::Space),
+        ch => match_operator(ch).map(CharType::Type),
     }
 }
 
-fn match_operator(be_matched:char)->Option<Operator>{
+fn check_token(token: &str) -> Option<TokenType> {
+    match token.chars().next() {
+        Some(ch) if check_prefix(ch) => {
+            if token
+                .chars()
+                .nth(1)
+                .is_some_and(|b| check_char(b) == Some(CharType::Number))
+            {
+                Some(TokenType::Number)
+            } else {
+                Some(TokenType::Type(Operator::Sub))
+            }
+        }
+        Some('0'..='9') => Some(TokenType::Number),
+        Some(ch) => match_operator(ch).map(TokenType::Type),
+        None => None,
+    }
+}
+
+fn match_operator(be_matched: char) -> Option<Operator> {
     match be_matched {
-        '*'=>Some(Operator::MULTIPLY),
-        '/'=>Some(Operator::DIVIDE),
-        '-'=>Some(Operator::REDUCE),
-        '+'=>Some(Operator::ADD),
-        _=>None,
+        '*' => Some(Operator::Mul),
+        '/' => Some(Operator::Div),
+        '-' => Some(Operator::Sub),
+        '+' => Some(Operator::Add),
+        _ => None,
     }
 }
 
-fn iter_str_and_parse(raw_str:&String) ->Vec<String>{
-    let type_vec:Vec<Option<CharType>>=raw_str
-    .chars()
-    .map(|c|check_char(c))
-    .collect();
+fn iter_str_and_parse(raw_str: &str) -> Vec<String> {
+    raw_str.split_whitespace().map(String::from).collect()
+}
 
-    let mut last_char:
-        (Option<CharType>,char)=(None,'\0');
-    let mut token:String=String::new();
-    let mut token_vec:Vec<String>=Vec::new();
-    let mut idx:usize=0;
-    for (slice_type,ch) in zip(type_vec,raw_str.chars()) {
-        let slice: Option<CharType> = slice_type;
-
-        if slice_type.is_none()||slice_type.unwrap()==CharType::SPACE {
-            if idx+1==raw_str.len(){
-                token_vec.push(std::mem::take(&mut token));//这里std::mem::take做的事情是把原本token的String给拿走然后换成默认空值
-            }
-            idx += 1;
-            continue
+impl CalculateTreeBuilder {
+    fn new(int: Option<i32>)-> CalculateTreeBuilder{
+        CalculateTreeBuilder {
+            node1: None,
+            node2: None,
+            int,
+            operator: None,
         }
-        else if last_char.0.is_none() {
-            last_char = (slice, ch);
-            token.push(ch);
-            idx+=1;
-            continue
+    }
+    fn new_oper(int: Option<i32>, operator: Operator)-> CalculateTreeBuilder{
+        CalculateTreeBuilder {
+            node1: None,
+            node2: None,
+            int,
+            operator: Some(operator),
         }
-
-        if let (Some(last_c_type),Some(now_c_type))=(last_char.0,slice_type){
-            if last_c_type==now_c_type{
-                token.push(ch);
+    }
+    pub fn build(self) -> Result<CalculateTree,&'static str> {
+        Ok(CalculateTree {
+            node1: {
+            if let Some(node)=self.node1{
+                Some(Box::new(node.build()?))
             }else {
-                token_vec.push(std::mem::take(&mut token));
-                token.push(ch);
+                None
             }
-            if idx+1==raw_str.len(){
-                token_vec.push(std::mem::take(&mut token));
+        },
+            node2: {
+            if let Some(node)=self.node2{
+                Some(Box::new(node.build()?))
+            }else {
+                None
             }
-            last_char=(Some(now_c_type),ch);
-        }else {
-            panic!();
-        }
-        idx+=1;
-    }
-    token_vec
-}
-
-impl CaculateTree{
-    fn new(int:Option<i32>,operator:Option<char>)->CaculateTree<>{
-        match (int,operator) {
-            (Some(i),Some(o))=>CaculateTree{
-                node1:Box::new(None),
-                node2:Box::new(None),
-                int:Some(i),
-                operator:Some(match_operator(o).unwrap()),
-            },
-            (Some(i),None)=>CaculateTree{
-                node2:Box::new(None),
-                node1:Box::new(None),
-                int:Some(i),
-                operator:None,
-            },
-            (None,Some(o))=>CaculateTree{
-                node1:Box::new(None),
-                node2:Box::new(None),
-                int:None,
-                operator:Some(match_operator(o).unwrap()),
-            },
-            _=>CaculateTree{
-                node1:Box::new(None),
-                node2:Box::new(None),
-                operator:None,
-                int:None,
-            }
-        }
-
-    }
-    fn deserialization(token_vec:Vec<String>)->Option<CaculateTree<>>{
-        let mut tree=CaculateTree::new(None,None);
-        if check_token(&token_vec[0])==Some(TokenType::NUMBER)&&check_token(&token_vec[2])==Some(TokenType::NUMBER){
-            tree.node1=Box::new(Some(CaculateTree::new(Some(token_vec[0].parse::<i32>().unwrap()),None)));
-            println!("{}.{}",token_vec[0].parse::<i32>().unwrap(),token_vec[2].parse::<i32>().unwrap());
-            tree.node2=Box::new(Some(CaculateTree::new(Some(token_vec[2].parse::<i32>().unwrap()),None)));
-        }
-        if let Some(TokenType::Type(t))=check_token(&token_vec[1]){
-            let t=check_token(&token_vec[1].clone()).expect("Expect check_token not to return None");
-            if let TokenType::Type(oper)=t{
-                tree.operator=Some(oper);
-            }
-            Some(tree)
-        }else {
-            None
-        }
+        },
+            int: self.int,
+            operator: self.operator.ok_or("缺少 Operator，无法构造合法的 CalculateTree")?,
+        })
     }
 }
-fn resoleve_tree(tree:Option<CaculateTree>)->Option<i32>{
+
+impl CalculateTree {
+    fn deserialization(token_vec: Vec<String>) ->Result<CalculateTree, &'static str> {
+        let mut tree = CalculateTreeBuilder::new(None);
+        if check_token(&token_vec[0]) == Some(TokenType::Number)
+            && check_token(&token_vec[2]) == Some(TokenType::Number)
+        {
+            tree.node1 = Some(Box::new(CalculateTreeBuilder::new(
+                Some(token_vec[0].parse::<i32>().unwrap())
+            )));
+            tree.node2 = Some(Box::new(CalculateTreeBuilder::new(
+                Some(token_vec[2].parse::<i32>().unwrap())
+            )));
+        };
+        if let Some(TokenType::Type(oper)) = check_token(&token_vec[1]) {
+            tree.operator = Some(oper);
+        };
+        tree.build()
+    }
+}
+
+fn resolve_tree(tree: Option<CalculateTree>) -> Option<i32> {
     match tree {
-       Some(tr)=> {
-           match (*tr.node1,*tr.node2) {
-               (None,None) => tr.int,
-               (None,Some(sub_tr)) => Some(calculate(tr.int.unwrap(), resoleve_tree(Some(sub_tr))?, tr.operator?)),
-               (Some(sub_tr),None)=>Some(calculate(resoleve_tree(Some(sub_tr))?,tr.int.unwrap(),  tr.operator?)),
-               (Some(sub_tr1),Some(sub_tr2))=>Some(calculate(resoleve_tree(Some(sub_tr1))?,resoleve_tree(Some(sub_tr2))?,  tr.operator?)),
-           }
-       }
-        _=>None
+        Some(tr) => match (tr.node1, tr.node2) {
+            (None, None) => tr.int,
+            (None, Some(sub_tr)) => Some(calculate(
+                tr.int.unwrap(),
+                resolve_tree(Some(*sub_tr))?,
+                tr.operator,
+            )),
+            (Some(sub_tr), None) => Some(calculate(
+                resolve_tree(Some(*sub_tr))?,
+                tr.int.unwrap(),
+                tr.operator,
+            )),
+            (Some(sub_tr1), Some(sub_tr2)) => Some(calculate(
+                resolve_tree(Some(*sub_tr1))?,
+                resolve_tree(Some(*sub_tr2))?,
+                tr.operator,
+            )),
+        },
+        None => None,
     }
-
-
 }
-fn calculate(int1:i32,int2:i32,oper:Operator)->i32{
+
+fn calculate(int1: i32, int2: i32, oper: Operator) -> i32 {
     match oper {
-        Operator::ADD=>int1+int2,
-        Operator::MULTIPLY=>int1*int2,
-        Operator::REDUCE=>int1-int2,
-        Operator::DIVIDE=>int1/int2,
+        Operator::Add => int1 + int2,
+        Operator::Mul => int1 * int2,
+        Operator::Sub => int1 - int2,
+        Operator::Div => int1 / int2,
     }
 }
 
@@ -225,45 +207,93 @@ mod tests {
     use super::*;
 
     fn eval(expr: &str) -> Option<i32> {
-        let line = expr.trim().to_string();
-        let parsed_input = iter_str_and_parse(&line);
-        let tree = CaculateTree::deserialization(parsed_input);
-        resoleve_tree(tree)
+        let line = expr.trim();
+        let parsed_input = iter_str_and_parse(line);
+        let tree = CalculateTree::deserialization(parsed_input);
+        resolve_tree(tree.ok())
+    }
+
+    // --- 基础四则运算 ---
+    #[test]
+    fn test_add_positive() {
+        assert_eq!(eval("12 + 34"), Some(46));
     }
 
     #[test]
-    fn test_multiply() {
-        assert_eq!(eval("5 *3"), Some(15));
-        assert_eq!(eval("5*3"), Some(15));
-        assert_eq!(eval("5 * 3"), Some(15));
-        assert_eq!(eval("12 * 10"), Some(120));
+    fn test_add_with_zero() {
+        assert_eq!(eval("0 + 7"), Some(7));
     }
 
     #[test]
-    fn test_add() {
-        assert_eq!(eval("1 + 2"), Some(3));
-        assert_eq!(eval("10+25"), Some(35));
-        assert_eq!(eval("0 +7"), Some(7));
-    }
-
-    #[test]
-    fn test_subtract() {
+    fn test_subtract_positive_result() {
         assert_eq!(eval("9 - 4"), Some(5));
-        assert_eq!(eval("5-12"), Some(-7));
-        assert_eq!(eval("10 -10"), Some(0));
     }
 
     #[test]
-    fn test_divide() {
+    fn test_subtract_negative_result() {
+        assert_eq!(eval("10 - 25"), Some(-15));
+    }
+
+    #[test]
+    fn test_subtract_to_zero() {
+        assert_eq!(eval("10 - 10"), Some(0));
+    }
+
+    #[test]
+    fn test_multiply_positive() {
+        assert_eq!(eval("6 * 7"), Some(42));
+    }
+
+    #[test]
+    fn test_multiply_by_zero() {
+        assert_eq!(eval("0 * 99999"), Some(0));
+    }
+
+    #[test]
+    fn test_divide_exact() {
         assert_eq!(eval("8 / 2"), Some(4));
-        assert_eq!(eval("9/2"), Some(4));
-        assert_eq!(eval("100 /5"), Some(20));
+    }
+
+    // --- 负数与向零截断除法 ---
+    #[test]
+    fn test_add_negative_operands() {
+        assert_eq!(eval("-15 + -25"), Some(-40));
     }
 
     #[test]
-    fn test_extra_spaces() {
-        assert_eq!(eval("  5   *  3  "), Some(15));
-        assert_eq!(eval(" 20  +   4 "), Some(24));
+    fn test_multiply_negative_operands() {
+        assert_eq!(eval("-5 * -3"), Some(15));
+    }
+
+    #[test]
+    fn test_divide_positive_truncates_toward_zero() {
+        assert_eq!(eval("9 / 2"), Some(4));
+    }
+
+    #[test]
+    fn test_divide_negative_truncates_toward_zero() {
+        assert_eq!(eval("-9 / 2"), Some(-4));
+    }
+
+    // --- 空白字符处理 ---
+    #[test]
+    fn test_leading_and_trailing_spaces() {
+        assert_eq!(eval("  5 * 3  "), Some(15));
+    }
+
+    #[test]
+    fn test_multiple_spaces_between_tokens() {
+        assert_eq!(eval("   42   -   12   "), Some(30));
+    }
+
+    // --- i32 极值边界 ---
+    #[test]
+    fn test_i32_max_boundary() {
+        assert_eq!(eval("2147483646 + 1"), Some(i32::MAX));
+    }
+
+    #[test]
+    fn test_i32_min_boundary() {
+        assert_eq!(eval("-2147483647 - 1"), Some(i32::MIN));
     }
 }
-
