@@ -1,4 +1,9 @@
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::io::{self, Write};
+use std::num::IntErrorKind;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharType {
@@ -30,33 +35,57 @@ enum CalculateTree {
     },
 }
 
+enum InputError {
+    Empty,
+    Exit,
+    FlushError,
+    ReadError,
+}
+
 fn main() {
+    let mut map:HashMap<String,i32>=HashMap::new();
+    ctrlc::set_handler(||{
+        print!("\nForcely exited.\n");
+        let _ = io::stdout().flush();
+        std::process::exit(0);
+    }).expect("CTRL+C exit failed.");
     loop {
         let line = match input() {
-            Ok(Some(s)) => s,
-            Ok(None) => return,
-            Err(_) => panic!("Error input"),
+            Ok(s) => s,
+            Err(InputError::Empty) => continue,
+            Err(InputError::Exit) => {print!("ERR:Exited.");return},
+            Err(InputError::FlushError) => panic!("ERR:Flush error"),
+            Err(InputError::ReadError) => panic!("ERR:Read error"),
         };
         let parsed_input = iter_str_and_parse(&line);
         if let Ok(tree) = CalculateTree::deserialization(parsed_input) {
-            println!("{}", resolve_tree(tree));
+            match resolve_tree(tree) {
+                Ok(ans) => println!("{ans}"),
+                Err(err) => eprintln!("ERR:{err}"),
+            }
         }
     }
 }
 
-fn input() -> io::Result<Option<String>> {
+fn input() -> Result<String,InputError> {
     print!("> ");
-    io::stdout().flush()?;
+    io::stdout().flush().map_err(|_e|InputError::FlushError)?;
     let mut input = String::new();
-    if io::stdin().read_line(&mut input)? == 0 {
-        return Ok(None);
+    if io::stdin()
+        .read_line(&mut input)
+        .map_err(|_| InputError::ReadError)?
+        == 0
+    {
+        return Err(InputError::Exit);
     }
 
     let line = input.trim().to_string();
     if line.eq_ignore_ascii_case("exit") {
-        return Ok(None);
+        return Err(InputError::Exit);
+    }else if line.is_empty() {
+        return Err(InputError::Empty);
     }
-    Ok(Some(line))
+    Ok(line)
 }
 
 fn check_prefix(ch: char) -> bool {
@@ -105,40 +134,67 @@ fn iter_str_and_parse(raw_str: &str) -> Vec<String> {
 }
 
 impl CalculateTree {
-    fn deserialization(token_vec: Vec<String>) -> Result<CalculateTree, &'static str> {
-        if let Some(TokenType::Type(oper)) = check_token(&token_vec[1])
-            && check_token(&token_vec[0]) == Some(TokenType::Number)
-            && check_token(&token_vec[2]) == Some(TokenType::Number)
-        {
-            let left = Box::new(CalculateTree::Num(token_vec[0].parse::<i32>().unwrap()));
-            let right = Box::new(CalculateTree::Num(token_vec[2].parse::<i32>().unwrap()));
-            return Ok(Self::Operation {
-                op: oper,
-                left_node: left,
-                right_node: right,
-            });
+    fn deserialization(token_vec: Vec<String>,map:&mut HashMap<String,i32> ) -> Result<CalculateTree, &'static str> {
+        match token_vec {
+            calculate_vec 
+                if let Some(TokenType::Type(oper)) = check_token(&token_vec[1])
+                && check_token(&token_vec[0]) == Some(TokenType::Number)
+                && check_token(&token_vec[2]) == Some(TokenType::Number)=>{
+                    let left = Box::new(CalculateTree::Num(token_vec[0]
+                        .parse::<i32>()
+                        .map_err(|e|
+                            match e.kind() {
+                                IntErrorKind::Empty=>"Number can't be empty.",
+                                _ =>"Unknow Error!"
+                            }
+                        )?
+                    ));
+                    let right = Box::new(CalculateTree::Num(token_vec[2]
+                        .parse::<i32>()
+                        .map_err(|e|
+                            match e.kind() {
+                                IntErrorKind::Empty=>"Number can't be empty.",
+                                _ =>"Unknow Error!"
+                            }
+                        )?
+                    ));
+                    return Ok(Self::Operation {
+                        op: oper,
+                        left_node: left,
+                        right_node: right,
+                    });
+                }
+            definition 
+                if definition[0].eq_ignore_ascii_case("let")
+                &&definition[2].eq_ignore_ascii_case("=")=>{
+                    map.ins
+                }
+            _ =>Err("Invalid Operation!")
+
         }
-        Err("Failed")
     }
 }
 
-fn resolve_tree(tree: CalculateTree) -> i32 {
+fn resolve_tree(tree: CalculateTree) -> Result<i32,&'static str> {
     match tree {
-        CalculateTree::Num(number) => number,
+        CalculateTree::Num(number) => Ok(number),
         CalculateTree::Operation {
             op,
             left_node,
             right_node,
-        } => calculate(resolve_tree(*left_node), resolve_tree(*right_node), op),
+        } => Ok(calculate(
+            resolve_tree(*left_node)?, 
+            resolve_tree(*right_node)?, 
+            op))?,
     }
 }
 
-fn calculate(int1: i32, int2: i32, oper: Operator) -> i32 {
+fn calculate(int1: i32, int2: i32, oper: Operator) -> Result<i32,&'static str> {
     match oper {
-        Operator::Add => int1 + int2,
-        Operator::Mul => int1 * int2,
-        Operator::Sub => int1 - int2,
-        Operator::Div => int1 / int2,
+        Operator::Add => int1.checked_add(int2).ok_or("Addition Overflow!"),
+        Operator::Mul => int1.checked_mul(int2).ok_or("Multiplication Overflow!"),
+        Operator::Sub => int1.checked_sub(int2).ok_or("Substration Overflow!"),
+        Operator::Div => int1.checked_div(int2).ok_or("Can't Be Devided 0!")
     }
 }
 
@@ -150,7 +206,7 @@ mod tests {
         let line = expr.trim();
         let parsed_input = iter_str_and_parse(line);
         let tree = CalculateTree::deserialization(parsed_input);
-        tree.ok().map(resolve_tree)
+        tree.and_then(resolve_tree).ok()
     }
 
     // --- 基础四则运算 ---
@@ -237,3 +293,4 @@ mod tests {
         assert_eq!(eval("-2147483647 - 1"), Some(i32::MIN));
     }
 }
+ 
