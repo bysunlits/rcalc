@@ -1,9 +1,6 @@
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::io::{self, Write};
-use std::num::IntErrorKind;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharType {
@@ -15,7 +12,9 @@ pub enum CharType {
 #[derive(PartialEq, Eq)]
 pub enum TokenType {
     Number,
+    Variable,
     Type(Operator),
+    Unknow,
 }
 
 #[derive(Eq, PartialEq, Clone, Copy, Debug)]
@@ -58,12 +57,19 @@ fn main() {
             Err(InputError::ReadError) => panic!("ERR:Read error"),
         };
         let parsed_input = iter_str_and_parse(&line);
-        if let Ok(tree) = CalculateTree::deserialization(parsed_input) {
-            match resolve_tree(tree) {
+        match CalculateTree::deserialization(parsed_input, &mut map) {
+            Ok(tree) => match resolve_tree(tree) {
                 Ok(ans) => println!("{ans}"),
                 Err(err) => eprintln!("ERR:{err}"),
+            },
+            Err(e) if e=="Definition declaration"=> {
+                continue;
+            }
+            Err(other) => {
+                print!("{}",other)
             }
         }
+
     }
 }
 
@@ -100,7 +106,7 @@ fn check_char(ch: char) -> Option<CharType> {
     }
 }
 
-fn check_token(token: &str) -> Option<TokenType> {
+fn check_token(token: &str) -> TokenType {
     match token.chars().next() {
         Some(ch) if check_prefix(ch) => {
             if token
@@ -108,14 +114,19 @@ fn check_token(token: &str) -> Option<TokenType> {
                 .nth(1)
                 .is_some_and(|b| check_char(b) == Some(CharType::Number))
             {
-                Some(TokenType::Number)
+                TokenType::Number
             } else {
-                Some(TokenType::Type(Operator::Sub))
+                TokenType::Type(Operator::Sub)
             }
         }
-        Some('0'..='9') => Some(TokenType::Number),
-        Some(ch) => match_operator(ch).map(TokenType::Type),
-        None => None,
+        Some('0'..='9') => TokenType::Number,
+        Some(ch) => match ch{
+            oper  if match_operator(oper).is_some()=>
+                TokenType::Type(match_operator(ch).unwrap()),
+            _declaration =>
+                TokenType::Variable
+        },
+        _ => TokenType::Unknow
     }
 }
 
@@ -133,31 +144,31 @@ fn iter_str_and_parse(raw_str: &str) -> Vec<String> {
     raw_str.split_whitespace().map(String::from).collect()
 }
 
+fn variable_to_number(var:&String,map:&HashMap<String,i32>)->Option<i32>{
+    map.get(var).map(|i|*i)
+}
+
 impl CalculateTree {
     fn deserialization(token_vec: Vec<String>,map:&mut HashMap<String,i32> ) -> Result<CalculateTree, &'static str> {
-        match token_vec {
-            calculate_vec 
-                if let Some(TokenType::Type(oper)) = check_token(&token_vec[1])
-                && check_token(&token_vec[0]) == Some(TokenType::Number)
-                && check_token(&token_vec[2]) == Some(TokenType::Number)=>{
-                    let left = Box::new(CalculateTree::Num(token_vec[0]
-                        .parse::<i32>()
-                        .map_err(|e|
-                            match e.kind() {
-                                IntErrorKind::Empty=>"Number can't be empty.",
-                                _ =>"Unknow Error!"
-                            }
-                        )?
-                    ));
-                    let right = Box::new(CalculateTree::Num(token_vec[2]
-                        .parse::<i32>()
-                        .map_err(|e|
-                            match e.kind() {
-                                IntErrorKind::Empty=>"Number can't be empty.",
-                                _ =>"Unknow Error!"
-                            }
-                        )?
-                    ));
+        if token_vec.len()<3{
+            return Err("Wrong input")
+        }
+
+        match token_vec.clone() {
+            _ 
+                if let TokenType::Type(oper) = check_token(&token_vec[1])=>{
+                    let left_number=match check_token(&*token_vec[0]){
+                        TokenType::Number=>token_vec[0].parse::<i32>().unwrap(),
+                        TokenType::Variable=>variable_to_number(&token_vec[0],map).expect(&format!("Can't find this variable:{}",token_vec[0])),
+                        _ =>Err(&format!("Unknow input{}",token_vec[0])).unwrap(),
+                    };
+                    let right_number=match check_token(&*token_vec[2]){
+                        TokenType::Number=>token_vec[2].parse::<i32>().unwrap(),
+                        TokenType::Variable=>variable_to_number(&token_vec[2],map).expect(&format!("Can't find this variable:{}",token_vec[2])),
+                        _ =>Err(&format!("Unknow input{}",token_vec[2])).unwrap(),
+                    };
+                    let left = Box::new(CalculateTree::Num(left_number));
+                    let right = Box::new(CalculateTree::Num(right_number));
                     return Ok(Self::Operation {
                         op: oper,
                         left_node: left,
@@ -167,7 +178,8 @@ impl CalculateTree {
             definition 
                 if definition[0].eq_ignore_ascii_case("let")
                 &&definition[2].eq_ignore_ascii_case("=")=>{
-                    map.ins
+                    map.insert(definition[1].clone(), definition[4].parse::<i32>().expect("Parse error"));
+                    Err("Definition declaration")
                 }
             _ =>Err("Invalid Operation!")
 
@@ -203,9 +215,10 @@ mod tests {
     use super::*;
 
     fn eval(expr: &str) -> Option<i32> {
+        let map=&mut HashMap::new();
         let line = expr.trim();
         let parsed_input = iter_str_and_parse(line);
-        let tree = CalculateTree::deserialization(parsed_input);
+        let tree = CalculateTree::deserialization(parsed_input,map);
         tree.and_then(resolve_tree).ok()
     }
 
